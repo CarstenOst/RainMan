@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+# radar frames downloaded by research/nowcast_backtest/fetch_frames.py
+research/**/frames*/

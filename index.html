@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Will it rain on your walk? Live radar and a minute-by-minute rain forecast for the next hour." />
+    <meta name="theme-color" content="#eef2f7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)" />
+    <title>RainMan</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  </head>
+  <body>
+    <main id="app">
+      <div id="map"></div>
+
+      <header class="topbar">
+        <span class="brand">RainMan</span>
+        <span id="status" class="chip" role="status"></span>
+      </header>
+
+      <div class="fabs">
+        <button id="btn-locate" class="fab" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" class="fill" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
+        </button>
+        <button id="btn-store" class="fab" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 12H6.2z" /><path d="M9 10V6.5a3 3 0 0 1 6 0V10" /></svg>
+        </button>
+      </div>
+
+      <div id="hint" class="hint" hidden>
+        <span id="hint-text"></span>
+        <button id="hint-action" type="button"></button>
+      </div>
+
+      <section id="sheet" class="sheet" data-tone="loading">
+        <div class="verdict" aria-live="polite">
+          <span class="verdict-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="icon-dry"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+            <svg viewBox="0 0 24 24" class="icon-wait"><circle cx="12" cy="12" r="8" /><path d="M12 8v4.5l3 2" /></svg>
+            <svg viewBox="0 0 24 24" class="icon-wet"><path d="M3 12a9 9 0 0 1 18 0z" /><path d="M12 12v6.5a2 2 0 0 1-4 0" /></svg>
+            <svg viewBox="0 0 24 24" class="icon-unknown"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17h.01" /></svg>
+            <svg viewBox="0 0 24 24" class="icon-loading"><path d="M12 3a9 9 0 1 1-9 9" /></svg>
+          </span>
+          <div>
+            <h1 id="verdict-title"></h1>
+            <p id="verdict-detail"></p>
+          </div>
+        </div>
+
+        <div class="timeline">
+          <svg id="chart" class="chart" role="img"></svg>
+          <input id="scrubber" class="scrubber" type="range" step="0.25" value="0" />
+          <div class="ticks" aria-hidden="true">
+            <span style="left: 0%">−60</span><span style="left: 25%">−30</span><span id="tick-now" style="left: 50%">now</span><span style="left: 75%">+30</span><span style="left: 100%">+60</span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="btn-play" class="play" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-play"><path d="M8 5.5v13l10.5-6.5z" /></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-pause"><path d="M8 5v14M16 5v14" /></svg>
+          </button>
+          <span id="time-label" class="time-label"></span>
+        </div>
+
+        <div class="walk" role="group" aria-labelledby="walk-label">
+          <span id="walk-label">Walk</span>
+          <span class="chips">
+            <button type="button" data-walk="10">10</button>
+            <button type="button" data-walk="15">15</button>
+            <button type="button" data-walk="20">20</button>
+            <button type="button" data-walk="30">30</button>
+          </span>
+          <span id="walk-unit">min</span>
+        </div>
+
+        <footer class="meta">
+          <span id="source"></span>
+          <span id="reliability"></span>
+          <label class="threshold">
+            <span id="threshold-label">Dry below</span>
+            <select id="threshold">
+              <option value="0.1">0.1</option>
+              <option value="0.2">0.2</option>
+              <option value="0.5">0.5</option>
+            </select>
+            <span id="threshold-unit">mm/h</span>
+          </label>
+        </footer>
+      </section>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

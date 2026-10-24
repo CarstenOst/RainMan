@@ -1,0 +1,24 @@
+{
+  "name": "rainman",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Will it rain on my walk? Radar nowcast map for the next hour, fully static.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fast-png": "8.0.0",
+    "maplibre-gl": "6.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "typescript": "7.0.2",
+    "vite": "8.3.4",
+    "vitest": "5.0.3"
+  }
+}
