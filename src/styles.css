@@ -548,6 +548,324 @@ svg {
   font-size: 12px;
 }
 
+/* --- location panel --- */
+
+.locator {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: 64px;
+  width: min(340px, calc(100% - 76px));
+  background: var(--card);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 10px;
+  z-index: 4;
+}
+
+.locator[hidden] {
+  display: none;
+}
+
+.locator input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.locator input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.place-results {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.place-results:empty {
+  display: none;
+}
+
+.place-results .empty {
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.place {
+  position: relative;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 7px 8px 7px 32px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.place::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  background: var(--muted);
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.place.kind-place {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z'/%3E%3Ccircle cx='12' cy='9.5' r='2.5'/%3E%3C/svg%3E");
+}
+
+.place.kind-stop {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='3' width='14' height='15' rx='2.5'/%3E%3Cpath d='M5 11h14M8 18v2.5M16 18v2.5'/%3E%3C/svg%3E");
+}
+
+.place:hover,
+.place:focus-visible,
+.dest:hover {
+  background: var(--past);
+}
+
+.locator-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.locator-actions button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  padding: 7px 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.locator-actions svg {
+  width: 18px;
+  height: 18px;
+}
+
+.locator-actions .fill {
+  fill: currentColor;
+}
+
+.locator-message {
+  margin: 8px 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.locator-message:empty {
+  display: none;
+}
+
+.locator-message.problem {
+  font-size: 13px;
+  color: var(--wait);
+}
+
+/* --- buses --- */
+
+.marker-stop {
+  width: 24px;
+  height: 24px;
+  border: 2px solid #fff;
+  border-radius: 7px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  background: #0f172a no-repeat center / 15px
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='3' width='14' height='15' rx='2.5'/%3E%3Cpath d='M5 11h14M8 18v2.5M16 18v2.5'/%3E%3C/svg%3E");
+}
+
+.bus-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: 48dvh;
+}
+
+.bus-sheet[hidden] {
+  display: none;
+}
+
+@media (max-width: 899px) {
+  /* one sheet at a time on a phone */
+  #app.bus-on #sheet {
+    display: none;
+  }
+}
+
+@media (min-width: 900px) {
+  .bus-sheet {
+    left: auto;
+    right: 16px;
+    bottom: 36px; /* clear of the map credits */
+    width: 380px;
+    max-height: calc(100dvh - 220px);
+  }
+}
+
+.bus-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.bus-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.bus-stop {
+  flex: 1 1 180px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.bus-stop select {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  padding: 4px 6px;
+  font-weight: 600;
+}
+
+.bus-where {
+  margin: 12px 0 0;
+  font-size: 14px;
+}
+
+.bus-hint {
+  margin: 2px 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.bus-hint:empty {
+  display: none;
+}
+
+.bus-dests {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0 -6px;
+  padding: 0;
+}
+
+.dest {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  padding: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dest::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--line);
+  border-radius: 5px;
+}
+
+.dest[aria-pressed='true']::before {
+  border-color: var(--accent);
+  background: var(--accent) no-repeat center / 13px
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+
+.line-badge {
+  min-width: 40px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--line);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.dest[aria-pressed='true'] .line-badge {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.dest-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quay {
+  display: inline-block;
+  margin-left: 2px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted);
+  vertical-align: 1px;
+}
+
+.dest-next {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#bus-status[data-error='true'] {
+  color: var(--wait);
+}
+
+.credit {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.bus-popup .maplibregl-popup-content {
+  background: var(--card);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  box-shadow: var(--shadow);
+}
+
+.bus-popup .maplibregl-popup-tip {
+  display: none;
+}
+
 button:focus-visible,
 select:focus-visible {
   outline: 2px solid var(--accent);

@@ -6,6 +6,14 @@ Will it rain on my walk to the store? A one-screen web app: the rain radar of th
 moves smoothly into a forecast for the next hour, a minute-by-minute chart shows how much rain
 falls at your spot and when, and a verdict says when to leave for a dry walk.
 
+In Norway the bus button adds live buses to the map. It lists every line and destination from
+your nearest stop; tick where you're going and the map shows only the buses that will stop there
+on the way, with the minutes until each one leaves. Built around AKT in Kristiansand, but it works
+for any operator that publishes positions to Entur.
+
+Set your location with GPS, by searching for an address or stop, by picking it on the map, or
+by right-clicking the map on a computer.
+
 It is fully static (GitHub Pages, no backend, no API keys). The forecast frames are computed in
 your browser by extrapolating the motion of the latest radar images, the same idea behind
 Windy's radar forecast. See [PLAN.md](PLAN.md) for the research and design.
@@ -17,10 +25,14 @@ Windy's radar forecast. See [PLAN.md](PLAN.md) for the research and design.
 | Radar, past 2 h | [RainViewer](https://www.rainviewer.com/api.html) | Free for personal use, credit required |
 | Point nowcast (Nordics) | [MET Norway](https://api.met.no/weatherapi/nowcast/2.0/documentation) | CC BY 4.0; low-volume direct browser use allowed |
 | Fallback without radar | [Open-Meteo](https://open-meteo.com/) | Weather model, not radar |
+| Live buses, stops, departures, place search | [Entur](https://developer.entur.org/) | Open data (NLOD), no key; Norway only |
 | Basemap | [OpenFreeMap](https://openfreemap.org/) | OpenStreetMap data |
 
 Your location is sent (rounded to ~100 m) to MET Norway or Open-Meteo directly from the browser;
-RainViewer only sees which map tiles are requested. Preferences stay in `localStorage`.
+RainViewer only sees which map tiles are requested. With buses on, Entur gets your location
+(rounded to ~10 m) to find the nearest stops, plus the map area or the lines you picked.
+Searches go to Entur with your area rounded to ~1 km. Preferences, including bus picks, stay
+in `localStorage`.
 
 ## How it works
 

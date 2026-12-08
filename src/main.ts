@@ -2,6 +2,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import { AttributionControl, Map as MapLibreMap, Marker, setWorkerUrl } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { Buses } from './bus/buses';
 import { accumulatedMm, alignSeries, type Forecast, mergeForecast, metSeries, modelSeries } from './forecast/series';
 import { decide, type Verdict } from './forecast/verdict';
 import { type Block, blockFor, blockLngLatBounds, distanceKm, kmPerPx, type LngLat, sameBlock, toGrid } from './geo';
@@ -13,6 +14,7 @@ import { fetchModelForecast, type ModelForecast } from './sources/openmeteo';
 import { fetchRadarIndex, type RadarIndex } from './sources/rainviewer';
 import { load, save } from './storage';
 import { Chart } from './ui/chart';
+import { Locator } from './ui/locator';
 import { Timeline } from './ui/timeline';
 
 const DEFAULT_HOME: LngLat = { lng: 10.7522, lat: 59.9139 }; // Oslo
@@ -20,6 +22,8 @@ const HISTORY_FRAMES = 8; // 70 min of radar fills the −60 min end of the time
 const WALKS = [10, 15, 20, 30];
 const THRESHOLDS = [0.1, 0.2, 0.5];
 const styleUrl = (dark: boolean) => `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'positron'}`;
+
+const BUS_ZOOM = 13;
 
 const isPoint = (v: unknown): v is LngLat =>
   typeof v === 'object' && v !== null && Number.isFinite((v as LngLat).lng) && Math.abs((v as LngLat).lat) <= 85;
@@ -31,6 +35,7 @@ const state = {
   store: load('store', isPoint),
   walk: load('walk', oneOf(WALKS)) ?? 15,
   threshold: load('threshold', oneOf(THRESHOLDS)) ?? 0.2,
+  bus: load('bus', (v): v is boolean => typeof v === 'boolean') ?? false,
   block: null as Block | null,
   index: null as RadarIndex | null,
   radarError: false,
@@ -59,9 +64,9 @@ const map = new MapLibreMap({
   container: 'map',
   style: styleUrl(darkScheme.matches),
   center: [start.lng, start.lat],
-  zoom: 8.5,
+  zoom: state.bus ? BUS_ZOOM : 8.5,
   minZoom: 5,
-  maxZoom: 13,
+  maxZoom: 16, // street level for buses; the radar is just coarser up there
   attributionControl: false,
   dragRotate: false,
   pitchWithRotate: false,
@@ -73,6 +78,7 @@ map.addControl(
     customAttribution: [
       '<a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>',
       '<a href="https://www.met.no/en" target="_blank" rel="noopener">MET Norway</a> (CC BY 4.0)',
+      '<a href="https://entur.no/" target="_blank" rel="noopener">Entur</a> (NLOD)',
     ],
   }),
 );
@@ -99,6 +105,55 @@ map.on('click', (e) => {
   else return;
   setMode('idle');
 });
+// on a computer, the quickest way to say where you are
+map.on('contextmenu', (e) => {
+  e.originalEvent.preventDefault(); // no browser menu
+  setHome(e.lngLat, false);
+  setMode('idle');
+});
+
+const buses = new Buses(
+  map,
+  {
+    sheet: $('bus-sheet'),
+    title: $('bus-title'),
+    from: $('bus-from'),
+    stop: $<HTMLSelectElement>('bus-stop'),
+    where: $('bus-where'),
+    hint: $('bus-hint'),
+    list: $<HTMLUListElement>('bus-dests'),
+    status: $('bus-status'),
+    credit: $('bus-credit'),
+  },
+  () => now(),
+);
+
+function setBus(on: boolean) {
+  state.bus = on;
+  save('bus', on);
+  $('app').classList.toggle('bus-on', on);
+  $('btn-bus').setAttribute('aria-pressed', String(on));
+  buses.setEnabled(on);
+  if (on && state.home && map.getZoom() < BUS_ZOOM - 1) map.easeTo({ center: [state.home.lng, state.home.lat], zoom: BUS_ZOOM });
+}
+
+const locator = new Locator(
+  {
+    panel: $('locator'),
+    toggle: $('btn-locate'),
+    input: $<HTMLInputElement>('place-search'),
+    results: $<HTMLUListElement>('place-results'),
+    message: $('locator-message'),
+    gps: $<HTMLButtonElement>('btn-gps'),
+    pick: $<HTMLButtonElement>('btn-pick'),
+  },
+  {
+    near: () => state.home,
+    place: (p) => setHome(p, true),
+    gps: () => locate(),
+    pickOnMap: () => setMode('home'),
+  },
+);
 
 // --- nowcast worker ----------------------------------------------------------------------------
 
@@ -177,7 +232,8 @@ function setHome(p: LngLat, fly: boolean) {
     layer.setBlock(block);
     map.setMaxBounds(blockLngLatBounds(block)); // the radar is only computed inside this block
   }
-  if (fly) map.easeTo({ center: [home.lng, home.lat], zoom: Math.max(map.getZoom(), 8.5) });
+  if (fly) map.easeTo({ center: [home.lng, home.lat], zoom: Math.max(map.getZoom(), buses.on ? BUS_ZOOM : 8.5) });
+  buses.setHome(home);
   state.met = state.model = null;
   syncRadar();
   void refreshPoint();
@@ -217,7 +273,7 @@ function locate() {
 
 function failLocate() {
   if (!state.home) setHome(DEFAULT_HOME, true);
-  setMode('home', t.noLocation);
+  locator.open(t.noLocation);
 }
 
 // --- data refresh ------------------------------------------------------------------------------
@@ -418,12 +474,12 @@ $('threshold-unit').textContent = t.rateUnit;
 $('tick-now').textContent = t.now;
 $('chart').setAttribute('aria-label', t.chartLabel);
 $('scrubber').setAttribute('aria-label', t.scrubberLabel);
-for (const [id, label] of [['btn-locate', t.locate], ['btn-store', t.setStore]]) {
+for (const [id, label] of [['btn-locate', t.location], ['btn-store', t.setStore], ['btn-bus', t.buses]]) {
   $(id).setAttribute('aria-label', label);
   $(id).setAttribute('title', label);
 }
 
-$('btn-locate').addEventListener('click', locate);
+$('btn-bus').addEventListener('click', () => setBus(!state.bus));
 $('btn-store').addEventListener('click', () => setMode(state.mode === 'store' ? 'idle' : 'store'));
 $('hint-action').addEventListener('click', () => {
   if (state.mode === 'store' && state.store) setStore(null);
@@ -454,6 +510,7 @@ renderStatus();
 if (state.home) setHome(state.home, false);
 else locate();
 setStore(state.store);
+setBus(state.bus);
 void refreshIndex();
 applyTime();
 
