@@ -54,22 +54,29 @@ describe('busesToShow', () => {
     expect(shown.find((b) => b.vehicle.id === 'v1')!.eta).toBe(min(4));
   });
 
-  it('keeps only buses that will leave your stop for a picked destination, soonest first', () => {
+  it('shows every bus on a picked line, yours first: the ones leaving your stop for a pick', () => {
     const picks = activePicks(new Set([destinationKey(m1('', 0)), destinationKey(l12('', 0))]), dests);
-    const wanted = pickedDepartures(soon, picks);
+    const calls = pickedDepartures(soon, picks);
     // j4 has no bus on the road yet, but it is still a departure you want
-    expect(wanted.map((c) => c.journeyId)).toEqual(['j1', 'j3', 'j4']);
-    const shown = busesToShow(vehicles, soon, wanted);
-    // v2 runs M1 too, but to a different sign
-    expect(shown.map((b) => [b.vehicle.id, b.eta])).toEqual([['v1', min(4)], ['v3', min(6)]]);
-    expect(shown.every((b) => b.mine)).toBe(true);
+    expect(calls.map((c) => c.journeyId)).toEqual(['j1', 'j3', 'j4']);
+    const shown = busesToShow(vehicles, soon, { lineIds: ['AKT:Line:12', 'AKT:Line:M1'], calls });
+    // v2 runs M1 to a different sign and v9 has passed your stop: still M1 buses, just not yours
+    expect(shown.map((b) => [b.vehicle.id, b.mine, b.eta])).toEqual([
+      ['v1', true, min(4)], ['v3', true, min(6)], ['v2', false, null], ['v9', false, null],
+    ]);
+  });
+
+  it('leaves out buses on other lines', () => {
+    const shown = busesToShow(vehicles, soon, { lineIds: ['AKT:Line:12'], calls: [l12('j3', 6)] });
+    expect(shown.map((b) => b.vehicle.id)).toEqual(['v3']);
   });
 
   it('uses the first time a loop line passes the stop', () => {
     const loop = [l12('j3', 20), l12('j3', 6)];
     const picks = activePicks(new Set([destinationKey(l12('', 0))]), dests);
-    expect(pickedDepartures(loop, picks)).toHaveLength(1);
-    expect(busesToShow([bus('v3', 'j3', '12')], loop, pickedDepartures(loop, picks))[0].eta).toBe(min(6));
+    const calls = pickedDepartures(loop, picks);
+    expect(calls).toHaveLength(1);
+    expect(busesToShow([bus('v3', 'j3', '12')], loop, { lineIds: ['AKT:Line:12'], calls })[0].eta).toBe(min(6));
   });
 
   it('ignores picks this stop does not serve', () => {

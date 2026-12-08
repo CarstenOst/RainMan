@@ -17,6 +17,12 @@ export interface Trip {
   arrival: Arrival;
 }
 
+/** What you filter for: the lines to show, and the departures from your stop you'd take. */
+export interface Wanted {
+  lineIds: string[];
+  calls: Call[];
+}
+
 export interface Bus {
   vehicle: Vehicle;
   /** One you want: it leaves your stop for where you're going. */
@@ -91,23 +97,26 @@ export function etaByJourney(calls: Call[]): Map<string, number> {
 }
 
 /**
- * The buses to draw. With no wanted departures (null), every bus in service. Otherwise only buses
- * already running one of those trips: trips that haven't started have no bus yet, and buses that
- * have passed your stop drop out of the departures.
+ * The buses to draw. With no filter (null), every bus in service. With one, every bus on the
+ * wanted lines; the ones running a trip you'd take from your stop are yours, soonest first.
+ * Buses that have passed your stop, or run the other way, stay on the map but aren't yours.
  */
-export function busesToShow(vehicles: Vehicle[], soon: Call[], wanted: Call[] | null): Bus[] {
+export function busesToShow(vehicles: Vehicle[], soon: Call[], wanted: Wanted | null): Bus[] {
   const inService = vehicles.filter((v) => v.publicCode && v.journeyId);
   if (!wanted) {
     const anyEta = etaByJourney(soon);
     return inService.map((vehicle) => ({ vehicle, mine: false, eta: anyEta.get(vehicle.journeyId!) ?? null }));
   }
-  const mineEta = etaByJourney(wanted);
+  const lines = new Set(wanted.lineIds);
+  const mineEta = etaByJourney(wanted.calls);
   const buses: Bus[] = [];
   for (const vehicle of inService) {
     const eta = mineEta.get(vehicle.journeyId!);
     if (eta !== undefined) buses.push({ vehicle, mine: true, eta });
+    else if (lines.has(vehicle.lineId!)) buses.push({ vehicle, mine: false, eta: null });
   }
-  return buses.sort((a, b) => a.eta! - b.eta!);
+  // yours first, by when they reach you
+  return buses.sort((a, b) => (a.eta ?? Infinity) - (b.eta ?? Infinity));
 }
 
 /** Whole minutes until `ms`, never negative. */

@@ -10,7 +10,7 @@ import { type Favorite, FavoriteForm, type FavoriteFormElements, loadFavorites, 
 import { BusLayer } from './layer';
 import {
   activePicks, type Bus, busesToShow, delayMinutes, type Destination, destinationsFrom, directTrips, etaByJourney, minutesUntil,
-  pickedDepartures, type Trip,
+  pickedDepartures, type Trip, type Wanted,
 } from './model';
 import { RouteLayer } from './route';
 import { delayLabel, type TripElements, TripView } from './trip';
@@ -295,18 +295,21 @@ export class Buses {
     return { stop: { ...favorite.from, distance: NaN }, source: 'saved', departures: null };
   }
 
-  /** The departures you want: a favorite's direct buses, or the ones to your picks; null for all. */
-  private wanted(): Call[] | null {
-    if (this.favorite()) return this.trips.map((trip) => trip.call);
+  /** What you filter for: a favorite's direct buses, or your picks, with their lines; null for all. */
+  private wanted(): Wanted | null {
+    const lines = (ids: string[]) => [...new Set(ids)].sort();
+    if (this.favorite()) return { lineIds: lines(this.trips.map((trip) => trip.call.lineId)), calls: this.trips.map((trip) => trip.call) };
     const picks = activePicks(this.picked, this.destinations);
-    return picks.length ? pickedDepartures(this.departures?.soon ?? [], picks) : null;
+    if (!picks.length) return null;
+    // the picks' lines, so their buses show even when none leaves your stop soon
+    return { lineIds: lines(picks.map((p) => p.lineId)), calls: pickedDepartures(this.departures?.soon ?? [], picks) };
   }
 
   /** What to ask for: the lines you want, or every bus in view; plus the trip on show. */
   private query(): VehicleFilter | null {
     const journeyIds = this.trip.journeyId ? [this.trip.journeyId] : [];
     const wanted = this.wanted();
-    if (wanted) return { lineIds: [...new Set(wanted.map((c) => c.lineId))].sort(), journeyIds };
+    if (wanted) return { lineIds: wanted.lineIds, journeyIds };
     if (this.map.getZoom() < MIN_ZOOM) return journeyIds.length ? { journeyIds } : null;
     const b = this.map.getBounds();
     // a margin so buses just outside the view are already there when you pan
@@ -354,7 +357,8 @@ export class Buses {
     const soon = this.departures?.soon ?? [];
     const wanted = this.wanted();
     const matched = this.enabled ? busesToShow(this.vehicles ?? [], soon, wanted) : [];
-    this.matched = matched.length;
+    // with a filter, count the buses coming to you, not every bus on the line
+    this.matched = wanted ? matched.filter((b) => b.mine).length : matched.length;
     const tripId = this.trip.journeyId;
     let shown: Bus[] = matched;
     if (tripId) {
@@ -368,7 +372,7 @@ export class Buses {
       const row = this.rows.get(d.key);
       if (row) row.next.textContent = t.busNext(d.next.filter((ms) => ms > nowMs - 60_000).slice(0, 3).map((ms) => minutesUntil(ms, nowMs)));
     }
-    this.renderMyBuses(wanted, nowMs);
+    this.renderMyBuses(wanted?.calls ?? null, nowMs);
     this.renderFavoriteSummary();
     this.renderHint();
     this.renderStatus();
