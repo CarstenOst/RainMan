@@ -1,11 +1,14 @@
 import type { Arrival, Call, Departures, JourneyStop, Vehicle } from '../sources/entur';
 
-/** A line and the destination on its sign, as served from your stop. */
+/** A line one way, as served from your stop, with the signs its buses show that way. */
 export interface Destination {
   key: string;
   lineId: string;
   publicCode: string;
+  /** The signs for the list: "Flekkerøy / Kvadraturen" when some trips end sooner. */
   destination: string;
+  /** Every sign, most used first. */
+  signs: string[];
   /** Which way it runs on the line, as on its calls. */
   direction: string;
   quay: string;
@@ -49,24 +52,58 @@ export interface Bus {
   eta: number | null;
 }
 
-/** Picks are stored by line id and sign text, so they carry over to other stops on the line. */
-export const destinationKey = (c: { lineId: string; destination: string }) => `${c.lineId}|${c.destination}`;
+const anyDirection = (direction: string) => direction === '' || direction === 'unknown';
+
+/**
+ * Picks are stored by line id and direction, so they carry over to other stops on the line
+ * whatever the sign says there ("Voiebyen via Hånes", then "Voiebyen"). Lines without a direction
+ * go by sign text, as all picks did before.
+ */
+export const destinationKey = (c: { lineId: string; direction: string; destination: string }) =>
+  `${c.lineId}|${anyDirection(c.direction) ? c.destination : c.direction}`;
+
+/** Signs for the list, leaving out longer forms of another: "Arendal", not also "Arendal via Fevik". */
+function signsLabel(signs: string[]): string {
+  return signs.filter((s) => !signs.some((o) => s.startsWith(`${o} `))).join(' / ');
+}
 
 /** Bus-sign order: 2, 10, 100, 100E, M1, M2. */
 export const compareLines = (a: string, b: string) => a.localeCompare(b, 'nb', { numeric: true });
 
 export function destinationsFrom(dep: Departures): Destination[] {
-  const byKey = new Map<string, Destination>();
+  const byKey = new Map<string, Destination & { counts: Map<string, number> }>();
   const add = (c: Call) => {
     const key = destinationKey(c);
     let d = byKey.get(key);
-    if (!d) byKey.set(key, (d = { key, lineId: c.lineId, publicCode: c.publicCode, destination: c.destination, direction: c.direction, quay: c.quay, next: [] }));
+    if (!d) {
+      d = { key, lineId: c.lineId, publicCode: c.publicCode, destination: '', signs: [], direction: c.direction, quay: c.quay, next: [], counts: new Map() };
+      byKey.set(key, d);
+    }
+    d.counts.set(c.destination, (d.counts.get(c.destination) ?? 0) + 1);
     return d;
   };
   for (const c of dep.destinations) add(c);
   for (const c of dep.soon) add(c).next.push(c.expected);
-  for (const d of byKey.values()) d.next.sort((a, b) => a - b);
-  return [...byKey.values()].sort((a, b) => compareLines(a.publicCode, b.publicCode) || a.destination.localeCompare(b.destination, 'nb'));
+  const destinations = [...byKey.values()].map(({ counts, ...d }) => {
+    const signs = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'nb')).map(([sign]) => sign);
+    return { ...d, signs, destination: signsLabel(signs), next: d.next.sort((a, b) => a - b) };
+  });
+  return destinations.sort((a, b) => compareLines(a.publicCode, b.publicCode) || a.destination.localeCompare(b.destination, 'nb'));
+}
+
+/**
+ * Picks saved by sign text, from before picks went by direction, moved to the row that shows the
+ * sign here. Ones this stop can't place stay as they are, for a stop that can.
+ */
+export function upgradePicks(picked: ReadonlySet<string>, destinations: Destination[]): Set<string> {
+  const upgraded = new Set(picked);
+  for (const d of destinations) {
+    for (const sign of d.signs) {
+      const old = `${d.lineId}|${sign}`;
+      if (old !== d.key && upgraded.delete(old)) upgraded.add(d.key);
+    }
+  }
+  return upgraded;
 }
 
 /** The picks this stop serves. Picks made at other stops stay stored but don't filter here. */
@@ -113,8 +150,6 @@ export function etaByJourney(calls: Call[]): Map<string, number> {
   }
   return eta;
 }
-
-const anyDirection = (direction: string) => direction === '' || direction === 'unknown';
 
 /**
  * The buses to draw. With no filter (null), every bus in service. With one, every bus going the

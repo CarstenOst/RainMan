@@ -6,13 +6,15 @@ Will it rain on my walk to the store? A one-screen web app: the rain radar of th
 moves smoothly into a forecast for the next hour, a minute-by-minute chart shows how much rain
 falls at your spot and when, and a verdict says when to leave for a dry walk.
 
-In Norway the bus button adds live buses to the map. It lists every line and destination from
-your nearest stop; tick where you're going and the map shows the buses on that line going that
-way, the ones that will stop for you in blue with the minutes until each one leaves. Tap a bus to see its trip: the route and
-every stop with the timetabled time and the delay ("16:45 +2"). Save favorite places to go for
-one-tap direct buses there; with GPS they start from the nearest stop with a direct bus, without
-GPS from the stop saved with the favorite. Built around AKT in Kristiansand, but it works for any
-operator that publishes positions to Entur.
+In Norway the bus button adds live buses to the map. It lists every line from your nearest stop,
+each way; tick the ways you're going and the map shows the buses on those lines going that way,
+the ones that will stop for you in blue with the minutes until each one leaves. A tick follows
+the line and direction, so it carries over to other stops whatever the sign says there. Tap a
+bus to see its trip: the route and every stop with the timetabled time and the delay
+("16:45 +2"). Save favorite places to go for one-tap direct buses there; with GPS they start
+from the nearest stop with a direct bus, without GPS from the stop saved with the favorite.
+Built around AKT in Kristiansand, but it works for any operator that publishes positions to
+Entur.
 
 Set your location with GPS, by searching for an address or stop, by picking it on the map, or
 by right-clicking the map on a computer.

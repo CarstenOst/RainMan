@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type Arrival, type Call, decodePolyline, type JourneyStop, onePerBus, type Vehicle, type VehicleStatus } from '../sources/entur';
 import {
   activePicks, busesToShow, compareLines, delayMinutes, destinationKey, destinationsFrom, directTrips, minutesUntil, nextStopIndex,
-  pickedDepartures, unknownDirections, wantedLines,
+  pickedDepartures, unknownDirections, upgradePicks, wantedLines,
 } from './model';
 
 const T0 = Date.parse('2026-12-08T16:00:00+01:00');
@@ -20,20 +20,46 @@ const arrival = (journeyId: string, at: number, stopId = 'dest'): Arrival => ({ 
 const m1 = (j: string, at: number) => call(j, 'AKT:Line:M1', 'M1', 'Sørlandssenteret', at);
 const m1Ikea = (j: string, at: number) => call(j, 'AKT:Line:M1', 'M1', 'Sørlandssenteret - IKEA', at);
 const l12 = (j: string, at: number) => call(j, 'AKT:Line:12', '12', 'Justvik', at);
+// M1 the other way: most trips go on to Flekkerøy, some end in town
+const m1Flekkerøy = (j: string, at: number) => call(j, 'AKT:Line:M1', 'M1', 'Flekkerøy', at, 0, 'inbound');
+const m1Town = (j: string, at: number) => call(j, 'AKT:Line:M1', 'M1', 'Kvadraturen', at, 0, 'inbound');
+const l100E = (j: string, at: number, sign = 'Arendal') => call(j, 'AKT:Line:100E', '100E', sign, at);
 
 describe('destinationsFrom', () => {
-  it('lists each line and sign once, in bus-sign order, with the departures coming up', () => {
-    const dests = destinationsFrom({
-      stopId: 's',
-      destinations: [m1('a', 5), l12('b', 3), m1Ikea('c', 200), call('d', 'AKT:Line:100E', '100E', 'Arendal', 9), call('e', 'AKT:Line:2', '2', 'Vågsbygd', 1)],
-      soon: [m1('f', 25), m1('a', 5), l12('b', 3)],
-    });
+  const dests = destinationsFrom({
+    stopId: 's',
+    destinations: [
+      m1('a', 5), l12('b', 3), m1Ikea('c', 200), l100E('d', 300), l100E('d2', 400, 'Arendal via Fevik'), call('e', 'AKT:Line:2', '2', 'Vågsbygd', 1),
+      m1Flekkerøy('g', 12), m1Town('h', 40),
+    ],
+    soon: [m1('f', 25), m1('a', 5), l12('b', 3), m1Flekkerøy('g', 12), m1Flekkerøy('i', 42), m1Town('h', 40)],
+  });
+
+  it('lists each line once each way, in bus-sign order, with the departures coming up', () => {
     expect(dests.map((d) => `${d.publicCode} ${d.destination}`)).toEqual([
-      '2 Vågsbygd', '12 Justvik', '100E Arendal', 'M1 Sørlandssenteret', 'M1 Sørlandssenteret - IKEA',
+      '2 Vågsbygd', '12 Justvik', '100E Arendal', 'M1 Flekkerøy / Kvadraturen', 'M1 Sørlandssenteret',
     ]);
-    expect(dests.find((d) => d.publicCode === 'M1')!.next).toEqual([min(5), min(25)]);
+    const toTown = dests.find((d) => d.key === 'AKT:Line:M1|inbound')!;
+    expect(toTown.signs).toEqual(['Flekkerøy', 'Kvadraturen']);
+    expect(toTown.next).toEqual([min(12), min(40), min(42)]);
+    // the IKEA trips go the same way: one row, named by the shorter sign
+    const out = dests.find((d) => d.key === 'AKT:Line:M1|outbound')!;
+    expect(out.signs).toEqual(['Sørlandssenteret', 'Sørlandssenteret - IKEA']);
+    expect(out.next).toEqual([min(5), min(25)]);
     // nothing in the next 90 min, but still somewhere you can go from here
-    expect(dests.at(-1)!.next).toEqual([]);
+    expect(dests.find((d) => d.publicCode === '100E')!.next).toEqual([]);
+  });
+
+  it('goes by sign when Entur does not say which way a line runs', () => {
+    const noWay = (j: string, sign: string) => ({ ...call(j, 'X:Line:1', '1', sign, 5), direction: '' });
+    const rows = destinationsFrom({ stopId: 's', destinations: [noWay('a', 'East'), noWay('b', 'West')], soon: [] });
+    expect(rows.map((d) => d.key)).toEqual(['X:Line:1|East', 'X:Line:1|West']);
+  });
+
+  it('moves picks saved by sign to the row with that sign', () => {
+    const old = ['AKT:Line:M1|Sørlandssenteret - IKEA', 'AKT:Line:M1|Kvadraturen', 'AKT:Line:M1|Flekkerøy', 'AKT:Line:99|Elsewhere', 'AKT:Line:12|outbound'];
+    // a sign this stop doesn't show stays, for a stop that does
+    expect([...upgradePicks(new Set(old), dests)].sort()).toEqual(['AKT:Line:12|outbound', 'AKT:Line:99|Elsewhere', 'AKT:Line:M1|inbound', 'AKT:Line:M1|outbound']);
   });
 
   it('sorts line codes like a bus sign', () => {
@@ -60,15 +86,14 @@ describe('busesToShow', () => {
   it('shows every bus going the picked way on a picked line, yours first: the ones leaving your stop', () => {
     const picks = activePicks(new Set([destinationKey(m1('', 0)), destinationKey(l12('', 0))]), dests);
     const calls = pickedDepartures(soon, picks);
-    // j4 has no bus on the road yet, but it is still a departure you want
-    expect(calls.map((c) => c.journeyId)).toEqual(['j1', 'j3', 'j4']);
+    // j2 shows another sign the same way, and j4 has no bus on the road yet: still departures you want
+    expect(calls.map((c) => c.journeyId)).toEqual(['j1', 'j3', 'j2', 'j4']);
     const lines = wantedLines(picks);
     expect(lines).toEqual([{ lineId: 'AKT:Line:12', direction: 'outbound' }, { lineId: 'AKT:Line:M1', direction: 'outbound' }]);
     const shown = busesToShow([...vehicles, bus('v8', 'back'), bus('v7', 'not looked up')], soon, { lines, calls }, directions);
-    // v2 runs M1 to a different sign and v9 has passed your stop: the same way, just not yours.
-    // v8 runs M1 the other way, and v7's way isn't known yet
+    // v9 has passed your stop: the same way, just not yours. v8 runs M1 the other way, and v7's way isn't known yet
     expect(shown.map((b) => [b.vehicle.id, b.mine, b.eta])).toEqual([
-      ['v1', true, min(4)], ['v3', true, min(6)], ['v2', false, null], ['v9', false, null],
+      ['v1', true, min(4)], ['v3', true, min(6)], ['v2', true, min(9)], ['v9', false, null],
     ]);
   });
 

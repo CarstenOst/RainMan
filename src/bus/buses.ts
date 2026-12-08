@@ -10,7 +10,7 @@ import { type Favorite, FavoriteForm, type FavoriteFormElements, loadFavorites, 
 import { BusLayer } from './layer';
 import {
   activePicks, type Bus, busesToShow, delayMinutes, type Destination, destinationsFrom, directTrips, etaByJourney, hasStarted,
-  minutesUntil, pickedDepartures, type Trip, unknownDirections, type Wanted, wantedLines,
+  minutesUntil, pickedDepartures, type Trip, unknownDirections, upgradePicks, type Wanted, wantedLines,
 } from './model';
 import { RouteLayer } from './route';
 import { delayLabel, type TripElements, TripView } from './trip';
@@ -64,7 +64,7 @@ export interface BusActions {
 type FromSource = 'gps' | 'saved' | 'chosen';
 
 /**
- * Live buses around you. The panel lists every line and destination from your bus stop; picking
+ * Live buses around you. The panel lists every line from your bus stop, each way; picking
  * some, or a favorite place to go, narrows the map to the buses that will take you there. Tapping
  * a bus shows its trip: every stop with the timetabled time and how late it is.
  */
@@ -515,8 +515,16 @@ export class Buses {
   }
 
   private setDestinations(destinations: Destination[]) {
-    const changed = destinations.map((d) => d.key).join('\n') !== this.destinations.map((d) => d.key).join('\n');
+    const rows = (list: Destination[]) => list.map((d) => `${d.key}=${d.destination}`).join('\n');
+    let changed = rows(destinations) !== rows(this.destinations);
     this.destinations = destinations;
+    const upgraded = upgradePicks(this.picked, destinations);
+    if (upgraded.size !== this.picked.size || [...upgraded].some((key) => !this.picked.has(key))) {
+      this.picked.clear();
+      for (const key of upgraded) this.picked.add(key);
+      save('busDest', [...this.picked]);
+      changed = true;
+    }
     if (changed) this.renderList();
     this.sync();
   }
@@ -529,6 +537,8 @@ export class Buses {
       button.className = 'dest';
       button.setAttribute('aria-pressed', String(this.picked.has(d.key)));
       const name = span('dest-name', d.destination);
+      // every sign this way, the longer forms the label leaves out included
+      if (d.signs.length > 1) name.title = d.signs.join(' · ');
       if (d.quay) {
         const quay = span('quay', d.quay);
         quay.title = t.platform(d.quay);
