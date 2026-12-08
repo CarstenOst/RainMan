@@ -1,7 +1,7 @@
-import { LngLatBounds, type Map as MlMap } from 'maplibre-gl';
+import type { Map as MlMap } from 'maplibre-gl';
 import { clock, t } from '../i18n';
 import { fetchJourney, type Journey, type JourneyStop, type Vehicle } from '../sources/entur';
-import { delayMinutes, isPassed, nextStopIndex } from './model';
+import { delayMinutes, hasStarted, isPassed, nextStopIndex } from './model';
 import type { RouteLayer } from './route';
 
 const REFRESH_MS = 30_000;
@@ -38,7 +38,8 @@ export class TripView {
   private vehicle: Vehicle | null = null;
   private request: AbortController | null = null;
   private timer = 0;
-  private fitted = false;
+  /** The map has been brought to the trip once; after that it's yours to move. */
+  private placed = false;
 
   constructor(
     private readonly map: MlMap,
@@ -66,7 +67,7 @@ export class TripView {
     this.id = journeyId;
     this.context = context;
     this.vehicle = vehicle;
-    this.fitted = false;
+    this.placed = false;
     this.el.root.hidden = false;
     this.el.line.textContent = label.publicCode;
     this.el.destination.textContent = label.destination;
@@ -115,7 +116,8 @@ export class TripView {
     const nowMs = this.now();
     const next = nextStopIndex(j.stops, nowMs);
     this.el.line.textContent = j.publicCode;
-    this.el.destination.textContent = j.destination;
+    // the sign from the next stop: some trips change it on the way (Kvadraturen, then Sykehuset)
+    this.el.destination.textContent = j.stops[Math.min(next, j.stops.length - 1)]?.destination || j.destination;
     this.renderSummary();
 
     const role = (s: JourneyStop) =>
@@ -161,19 +163,16 @@ export class TripView {
       j.stops.map((s) => ({ lng: s.lng, lat: s.lat, name: s.name, time: stopTime(s), passed: isPassed(s, nowMs), key: role(s) !== '' })),
     );
 
-    if (this.fitted) {
+    if (this.placed) {
       this.el.stops.scrollTop = scrollTop;
       return;
     }
-    this.fitted = true;
-    // show where the bus is and where it is going, not the stretch it has done
-    const ahead = j.stops.slice(Math.max(0, next - 1));
-    const bounds = new LngLatBounds();
-    for (const s of ahead.length ? ahead : j.stops) bounds.extend([s.lng, s.lat]);
-    if (this.vehicle) bounds.extend([this.vehicle.lng, this.vehicle.lat]);
-    const wide = matchMedia('(min-width: 900px)').matches;
-    // on a wide screen the panels float over the map
-    this.map.fitBounds(bounds, { padding: wide ? { top: 70, bottom: 50, left: 490, right: 430 } : 40, maxZoom: 15, duration: 600 });
+    this.placed = true;
+    // leave the zoom alone; only bring the bus (or, before it sets off, its next stop) into view
+    const target = this.vehicle ?? j.stops[Math.min(next, j.stops.length - 1)];
+    if (target && !this.map.getBounds().contains([target.lng, target.lat])) {
+      this.map.easeTo({ center: [target.lng, target.lat], duration: 600 });
+    }
     const focus = rows[Math.max(0, next - 1)];
     if (focus) this.el.stops.scrollTop = focus.offsetTop - this.el.stops.offsetTop;
   }
@@ -186,8 +185,10 @@ export class TripView {
     const upcoming = j.stops[next];
     // the same estimate as the list below, not the bus's own (usually staler) delay report
     const delaySeconds = upcoming ? (upcoming.expected - upcoming.aimed) / 1000 : (this.vehicle?.delay ?? 0);
-    this.el.summary.dataset.live = String(!!this.vehicle);
-    this.el.summary.textContent = this.vehicle ? t.tripLive(t.busDelay(delaySeconds))
+    // a bus assigned to this trip may still be finishing the one before
+    const onTrip = !!this.vehicle && hasStarted(this.vehicle);
+    this.el.summary.dataset.live = String(onTrip);
+    this.el.summary.textContent = onTrip ? t.tripLive(t.busDelay(delaySeconds))
       : next >= j.stops.length ? t.tripDone
       : next === 0 && first ? t.tripNotStarted(first.name, clock(first.expected))
       : t.tripNoPosition;

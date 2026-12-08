@@ -2,15 +2,15 @@ import { type Map as MlMap, Marker } from 'maplibre-gl';
 import type { LngLat } from '../geo';
 import { clock, t } from '../i18n';
 import {
-  type Arrival, type Call, type Departures, fetchArrivals, fetchDepartures, fetchNearbyStops, fetchVehicles, type Stop, type Vehicle,
-  type VehicleFilter,
+  type Arrival, type Call, type Departures, fetchArrivals, fetchDepartures, fetchDirections, fetchNearbyStops, fetchVehicles, type Stop,
+  type Vehicle, type VehicleFilter,
 } from '../sources/entur';
 import { load, save } from '../storage';
 import { type Favorite, FavoriteForm, type FavoriteFormElements, loadFavorites, saveFavorites } from './favorites';
 import { BusLayer } from './layer';
 import {
-  activePicks, type Bus, busesToShow, delayMinutes, type Destination, destinationsFrom, directTrips, etaByJourney, minutesUntil,
-  pickedDepartures, type Trip, type Wanted,
+  activePicks, type Bus, busesToShow, delayMinutes, type Destination, destinationsFrom, directTrips, etaByJourney, hasStarted,
+  minutesUntil, pickedDepartures, type Trip, unknownDirections, type Wanted, wantedLines,
 } from './model';
 import { RouteLayer } from './route';
 import { delayLabel, type TripElements, TripView } from './trip';
@@ -25,6 +25,8 @@ const DEST_RADIUS_M = 250;
 // With GPS, how many of the nearest stops to try for a direct bus to a favorite
 const GPS_CANDIDATES = 4;
 const MY_BUSES_MAX = 8;
+// Trip directions remembered before starting over; a day in Agder has a few thousand trips
+const DIRECTIONS_MAX = 5000;
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
@@ -87,6 +89,8 @@ export class Buses {
   private destinations: Destination[] = [];
   private vehicles: Vehicle[] | null = null;
   private vehiclesFor = '';
+  /** Which way each trip runs ('outbound', 'inbound'), by trip id: from departures, or looked up. */
+  private readonly directions = new Map<string, string>();
   private matched = 0;
   private error = false;
   private readonly requests = { stops: null as AbortController | null, departures: null as AbortController | null, vehicles: null as AbortController | null };
@@ -256,6 +260,7 @@ export class Buses {
     }
     if (this.departures?.stopId !== stop.id) this.setDestinations([]);
     this.departures = await fetchDepartures(stop.id, signal);
+    this.learnDirections(this.departures);
     this.setDestinations(destinationsFrom(this.departures));
   }
 
@@ -277,6 +282,7 @@ export class Buses {
     const stop = this.favoriteFrom.stop;
     this.showMarker(this.stopMarker, stop, stop.name);
     this.departures = departures ?? (await fetchDepartures(stop.id, signal));
+    this.learnDirections(this.departures);
     this.trips = directTrips(this.departures.soon, this.arrivals);
     this.setDestinations(destinationsFrom(this.departures));
   }
@@ -295,21 +301,28 @@ export class Buses {
     return { stop: { ...favorite.from, distance: NaN }, source: 'saved', departures: null };
   }
 
-  /** What you filter for: a favorite's direct buses, or your picks, with their lines; null for all. */
+  private learnDirections(departures: Departures) {
+    if (this.directions.size > DIRECTIONS_MAX) this.directions.clear();
+    for (const c of [...departures.destinations, ...departures.soon]) this.directions.set(c.journeyId, c.direction);
+  }
+
+  /** What you filter for: a favorite's direct buses, or your picks, with their lines one way; null for all. */
   private wanted(): Wanted | null {
-    const lines = (ids: string[]) => [...new Set(ids)].sort();
-    if (this.favorite()) return { lineIds: lines(this.trips.map((trip) => trip.call.lineId)), calls: this.trips.map((trip) => trip.call) };
+    if (this.favorite()) {
+      const calls = this.trips.map((trip) => trip.call);
+      return { lines: wantedLines(calls), calls };
+    }
     const picks = activePicks(this.picked, this.destinations);
     if (!picks.length) return null;
     // the picks' lines, so their buses show even when none leaves your stop soon
-    return { lineIds: lines(picks.map((p) => p.lineId)), calls: pickedDepartures(this.departures?.soon ?? [], picks) };
+    return { lines: wantedLines(picks), calls: pickedDepartures(this.departures?.soon ?? [], picks) };
   }
 
   /** What to ask for: the lines you want, or every bus in view; plus the trip on show. */
   private query(): VehicleFilter | null {
     const journeyIds = this.trip.journeyId ? [this.trip.journeyId] : [];
     const wanted = this.wanted();
-    if (wanted) return { lineIds: wanted.lineIds, journeyIds };
+    if (wanted) return { lineIds: [...new Set(wanted.lines.map((l) => l.lineId))], journeyIds };
     if (this.map.getZoom() < MIN_ZOOM) return journeyIds.length ? { journeyIds } : null;
     const b = this.map.getBounds();
     // a margin so buses just outside the view are already there when you pan
@@ -333,7 +346,9 @@ export class Buses {
     const request = (this.requests.vehicles = new AbortController());
     let next = VEHICLES_MS;
     try {
-      this.vehicles = await fetchVehicles(query, request.signal);
+      const vehicles = await fetchVehicles(query, request.signal);
+      await this.lookUpDirections(vehicles, request.signal);
+      this.vehicles = vehicles;
       this.vehiclesFor = this.queryKey(query);
       this.error = false;
     } catch (err) {
@@ -346,6 +361,22 @@ export class Buses {
     this.timers.vehicles = window.setTimeout(() => this.refreshVehicles(), next);
   }
 
+  /** Which way the buses on your lines are going, for the ones not leaving your stop soon. */
+  private async lookUpDirections(vehicles: Vehicle[], signal: AbortSignal) {
+    const wanted = this.wanted();
+    const missing = wanted ? unknownDirections(vehicles, wanted, this.directions) : [];
+    if (!missing.length) return;
+    try {
+      const found = await fetchDirections(missing, signal);
+      // a trip Entur doesn't know stays unknown instead of being asked for every 15 s
+      for (const id of missing) this.directions.set(id, found.get(id) ?? '');
+    } catch (err) {
+      if (signal.aborted) throw err;
+      // those buses stay off the map until the next try
+      console.warn(err);
+    }
+  }
+
   /** Redraw from what we have, and fetch again if the choices now need other buses. */
   private sync() {
     this.update();
@@ -356,7 +387,7 @@ export class Buses {
     const nowMs = this.actions.now();
     const soon = this.departures?.soon ?? [];
     const wanted = this.wanted();
-    const matched = this.enabled ? busesToShow(this.vehicles ?? [], soon, wanted) : [];
+    const matched = this.enabled ? busesToShow(this.vehicles ?? [], soon, wanted, this.directions) : [];
     // with a filter, count the buses coming to you, not every bus on the line
     this.matched = wanted ? matched.filter((b) => b.mine).length : matched.length;
     const tripId = this.trip.journeyId;
@@ -526,7 +557,8 @@ export class Buses {
   private renderMyBuses(wanted: Call[] | null, nowMs: number) {
     this.el.myBuses.hidden = wanted === null;
     if (!wanted) return void (this.myBusesKey = '');
-    const live = new Set(this.vehicles?.map((v) => v.journeyId));
+    // a bus assigned to the trip but not yet driving it isn't on its way to you
+    const live = new Set(this.vehicles?.filter(hasStarted).map((v) => v.journeyId));
     const arrivals = new Map(this.trips.map((trip) => [trip.call.journeyId, trip.arrival]));
     const rows = wanted
       .filter((c) => c.expected > nowMs - 60_000)

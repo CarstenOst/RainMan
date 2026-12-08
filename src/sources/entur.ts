@@ -26,6 +26,8 @@ export interface Call {
   /** What the bus sign says: "M1", "100E". */
   publicCode: string;
   destination: string;
+  /** Which way the trip runs on its line: Entur's 'outbound', 'inbound' and so on; '' when unknown. */
+  direction: string;
   /** Platform letter at the stop, '' when there is none. */
   quay: string;
   /** Timetabled departure, ms since epoch. */
@@ -47,6 +49,8 @@ export interface Arrival {
 export interface JourneyStop {
   stopId: string;
   name: string;
+  /** What the bus sign says from this stop on: it can change along the way. */
+  destination: string;
   lng: number;
   lat: number;
   aimed: number;
@@ -74,10 +78,15 @@ export interface Departures {
   soon: Call[];
 }
 
+/** How far the bus is with its trip. ASSIGNED buses can still be driving their previous trip. */
+export type VehicleStatus = 'ASSIGNED' | 'AT_ORIGIN' | 'IN_PROGRESS' | 'OFF_ROUTE' | 'COMPLETED' | 'CANCELLED';
+
 export interface Vehicle {
   id: string;
-  /** The trip the bus is running; null when it is not in service. */
+  /** The trip the bus is running, or will run next; null when it is not in service. */
   journeyId: string | null;
+  /** null when the operator doesn't say. */
+  status: VehicleStatus | null;
   lineId: string | null;
   publicCode: string | null;
   destination: string;
@@ -155,7 +164,7 @@ fragment call on EstimatedCall {
   aimedDepartureTime expectedDepartureTime realtime
   destinationDisplay { frontText }
   quay { publicCode }
-  serviceJourney { id line { id publicCode } }
+  serviceJourney { id directionType line { id publicCode } }
 }`;
 
 interface CallJson {
@@ -164,7 +173,7 @@ interface CallJson {
   realtime: boolean;
   destinationDisplay: { frontText: string | null } | null;
   quay: { publicCode: string | null } | null;
-  serviceJourney: { id: string; line: { id: string; publicCode: string | null } };
+  serviceJourney: { id: string; directionType: string | null; line: { id: string; publicCode: string | null } };
 }
 
 const toCall = (c: CallJson): Call => ({
@@ -172,6 +181,7 @@ const toCall = (c: CallJson): Call => ({
   lineId: c.serviceJourney.line.id,
   publicCode: c.serviceJourney.line.publicCode ?? '',
   destination: c.destinationDisplay?.frontText ?? '',
+  direction: c.serviceJourney.directionType ?? '',
   quay: c.quay?.publicCode ?? '',
   aimed: Date.parse(c.aimedDepartureTime),
   expected: Date.parse(c.expectedDepartureTime),
@@ -215,6 +225,20 @@ export async function fetchArrivals(stopIds: string[], signal?: AbortSignal): Pr
       expected: Date.parse(c.expectedArrivalTime),
     })) ?? [],
   );
+}
+
+/** Which way each trip runs on its line ('outbound', 'inbound', …), for trips you only know by id. */
+export async function fetchDirections(journeyIds: string[], signal?: AbortSignal): Promise<Map<string, string>> {
+  const directions = new Map<string, string>();
+  if (!journeyIds.length) return directions;
+  const params = journeyIds.map((_, i) => `$j${i}: String!`).join(', ');
+  const fields = journeyIds.map((_, i) => `j${i}: serviceJourney(id: $j${i}) { id directionType }`).join(' ');
+  const variables = Object.fromEntries(journeyIds.map((id, i) => [`j${i}`, id]));
+  const data = await graphql<Record<string, { id: string; directionType: string | null } | null>>(
+    JOURNEY_PLANNER, `query(${params}) { ${fields} }`, variables, signal,
+  );
+  for (const sj of Object.values(data)) if (sj) directions.set(sj.id, sj.directionType ?? '');
+  return directions;
 }
 
 const JOURNEY = `query($id: String!) {
@@ -263,6 +287,7 @@ export async function fetchJourney(id: string, signal?: AbortSignal): Promise<Jo
     stops.push({
       stopId: c.quay.stopPlace?.id ?? '',
       name: c.quay.name,
+      destination: c.destinationDisplay?.frontText ?? '',
       lng: c.quay.longitude,
       lat: c.quay.latitude,
       aimed: Date.parse(last ? c.aimedArrivalTime : c.aimedDepartureTime),
@@ -309,7 +334,7 @@ export function decodePolyline(encoded: string): [number, number][] {
 // --- live vehicles -----------------------------------------------------------------------------
 
 const VEHICLE_FIELDS = `fragment v on VehicleUpdate {
-  vehicleId destinationName bearing delay lastUpdatedEpochSecond
+  vehicleId vehicleStatus destinationName bearing delay lastUpdatedEpochSecond
   line { lineRef publicCode }
   serviceJourney { id }
   location { latitude longitude }
@@ -317,6 +342,7 @@ const VEHICLE_FIELDS = `fragment v on VehicleUpdate {
 
 interface VehicleJson {
   vehicleId: string;
+  vehicleStatus: VehicleStatus | null;
   destinationName: string | null;
   bearing: number | null;
   delay: number | null;
@@ -326,22 +352,38 @@ interface VehicleJson {
   location: { latitude: number; longitude: number } | null;
 }
 
-function toVehicles(lists: VehicleJson[][]): Vehicle[] {
+function toVehicle(v: VehicleJson): Vehicle[] {
+  if (!v.location) return [];
+  return [{
+    id: v.vehicleId,
+    journeyId: v.serviceJourney?.id ?? null,
+    status: v.vehicleStatus ?? null,
+    lineId: v.line?.lineRef ?? null,
+    publicCode: v.line?.publicCode || null,
+    destination: v.destinationName ?? '',
+    lng: v.location.longitude,
+    lat: v.location.latitude,
+    bearing: Number.isFinite(v.bearing) ? v.bearing : null,
+    delay: v.delay ?? 0,
+    updated: v.lastUpdatedEpochSecond * 1000,
+  }];
+}
+
+// Lower is closer to what the bus is doing now
+const STATUS_RANK: Record<VehicleStatus, number> = { IN_PROGRESS: 0, OFF_ROUTE: 0, AT_ORIGIN: 1, ASSIGNED: 2, COMPLETED: 3, CANCELLED: 3 };
+
+/**
+ * One report per bus. A bus can be reported on two trips at once, say the one it just finished
+ * and its next one, each with that trip's sign: keep the trip it is on now. Finished and
+ * cancelled trips are dropped.
+ */
+export function onePerBus(reports: Vehicle[]): Vehicle[] {
+  const rank = (v: Vehicle) => (v.status ? STATUS_RANK[v.status] ?? 0 : 0);
   const byId = new Map<string, Vehicle>();
-  for (const v of lists.flat()) {
-    if (!v.location) continue;
-    byId.set(v.vehicleId, {
-      id: v.vehicleId,
-      journeyId: v.serviceJourney?.id ?? null,
-      lineId: v.line?.lineRef ?? null,
-      publicCode: v.line?.publicCode || null,
-      destination: v.destinationName ?? '',
-      lng: v.location.longitude,
-      lat: v.location.latitude,
-      bearing: Number.isFinite(v.bearing) ? v.bearing : null,
-      delay: v.delay ?? 0,
-      updated: v.lastUpdatedEpochSecond * 1000,
-    });
+  for (const v of reports) {
+    if (v.status === 'COMPLETED' || v.status === 'CANCELLED') continue;
+    const prev = byId.get(v.id);
+    if (!prev || rank(v) < rank(prev) || (rank(v) === rank(prev) && v.updated > prev.updated)) byId.set(v.id, v);
   }
   return [...byId.values()];
 }
@@ -382,7 +424,7 @@ export async function fetchVehicles(filter: VehicleFilter, signal?: AbortSignal)
   });
   if (!fields.length) return [];
   const data = await graphql<Record<string, VehicleJson[]>>(VEHICLES, `query(${params.join(', ')}) { ${fields.join(' ')} } ${VEHICLE_FIELDS}`, variables, signal);
-  return toVehicles(Object.values(data));
+  return onePerBus(Object.values(data).flat().flatMap(toVehicle));
 }
 
 // --- place search ------------------------------------------------------------------------------

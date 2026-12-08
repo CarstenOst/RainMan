@@ -1,6 +1,6 @@
 import type { Feature, FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MlMap, MapLayerMouseEvent } from 'maplibre-gl';
-import type { Bus } from './model';
+import { type Bus, hasStarted } from './model';
 
 const SOURCE = 'rainman-buses';
 const ICONS = 'rainman-bus-icons';
@@ -158,7 +158,8 @@ export class BusLayer {
     for (const [id, s] of this.shown) {
       const v = s.item.bus.vehicle;
       const properties: Record<string, unknown> = { id, code: v.publicCode ?? '', mine: s.item.bus.mine };
-      if (v.bearing !== null) properties.bearing = v.bearing;
+      // a bus that hasn't started the trip may be heading anywhere, the other way included
+      if (v.bearing !== null && hasStarted(v)) properties.bearing = v.bearing;
       if (s.item.label) properties.label = s.item.label;
       features.push({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: lerp(s.from, s.to, k) } });
     }
