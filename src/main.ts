@@ -116,16 +116,40 @@ const buses = new Buses(
   map,
   {
     sheet: $('bus-sheet'),
+    main: $('bus-main'),
     title: $('bus-title'),
     from: $('bus-from'),
     stop: $<HTMLSelectElement>('bus-stop'),
+    favorites: $('bus-favs'),
+    favoriteForm: {
+      root: $('fav-form'),
+      input: $<HTMLInputElement>('fav-search'),
+      results: $<HTMLUListElement>('fav-results'),
+      note: $('fav-note'),
+      cancel: $<HTMLButtonElement>('fav-cancel'),
+    },
+    favoriteSummary: $('fav-summary'),
+    favoriteSummaryText: $('fav-summary-text'),
+    favoriteRemove: $<HTMLButtonElement>('fav-remove'),
+    myBuses: $('my-buses'),
+    myBusesTitle: $('my-buses-title'),
+    myBusList: $<HTMLUListElement>('my-bus-list'),
+    picks: $('bus-picks'),
     where: $('bus-where'),
     hint: $('bus-hint'),
     list: $<HTMLUListElement>('bus-dests'),
     status: $('bus-status'),
     credit: $('bus-credit'),
+    trip: {
+      root: $('trip'),
+      back: $<HTMLButtonElement>('trip-back'),
+      line: $('trip-line'),
+      destination: $('trip-dest'),
+      summary: $('trip-summary'),
+      stops: $<HTMLOListElement>('trip-stops'),
+    },
   },
-  () => now(),
+  { now: () => now(), tryGps: () => void quietGps() },
 );
 
 function setBus(on: boolean) {
@@ -221,7 +245,8 @@ function sendQuery() {
 
 // --- places ------------------------------------------------------------------------------------
 
-function setHome(p: LngLat, fly: boolean) {
+/** `gps`: the spot is a fix from this visit, not stored, searched or picked. */
+function setHome(p: LngLat, fly: boolean, gps = false) {
   const home = { lng: p.lng, lat: p.lat };
   state.home = home;
   save('home', home);
@@ -233,7 +258,7 @@ function setHome(p: LngLat, fly: boolean) {
     map.setMaxBounds(blockLngLatBounds(block)); // the radar is only computed inside this block
   }
   if (fly) map.easeTo({ center: [home.lng, home.lat], zoom: Math.max(map.getZoom(), buses.on ? BUS_ZOOM : 8.5) });
-  buses.setHome(home);
+  buses.setHome(home, gps);
   state.met = state.model = null;
   syncRadar();
   void refreshPoint();
@@ -263,11 +288,25 @@ function locate() {
   if (!navigator.geolocation) return failLocate();
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      setHome({ lng: pos.coords.longitude, lat: pos.coords.latitude }, true);
+      setHome({ lng: pos.coords.longitude, lat: pos.coords.latitude }, true, true);
       if (state.mode === 'home') setMode('idle');
     },
     failLocate,
     { enableHighAccuracy: false, timeout: 10_000, maximumAge: 5 * 60_000 },
+  );
+}
+
+/** A GPS fix only if the browser already allows it: a favorite never triggers a permission prompt. */
+async function quietGps() {
+  try {
+    if ((await navigator.permissions.query({ name: 'geolocation' })).state !== 'granted') return;
+  } catch {
+    return; // no Permissions API: can't tell without asking
+  }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => setHome({ lng: pos.coords.longitude, lat: pos.coords.latitude }, false, true),
+    () => {}, // keep the favorite's saved stop
+    { enableHighAccuracy: false, timeout: 10_000, maximumAge: 2 * 60_000 },
   );
 }
 

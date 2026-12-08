@@ -1,4 +1,4 @@
-import type { Call, Departures, Vehicle } from '../sources/entur';
+import type { Arrival, Call, Departures, JourneyStop, Vehicle } from '../sources/entur';
 
 /** A line and the destination on its sign, as served from your stop. */
 export interface Destination {
@@ -11,9 +11,15 @@ export interface Destination {
   next: number[];
 }
 
+/** A bus from your stop that gets you to a favorite without changing. */
+export interface Trip {
+  call: Call;
+  arrival: Arrival;
+}
+
 export interface Bus {
   vehicle: Vehicle;
-  /** Picked by you: it stops at your stop on the way to a destination you chose. */
+  /** One you want: it leaves your stop for where you're going. */
   mine: boolean;
   /** When it leaves your stop, ms since epoch; null when it doesn't call there soon. */
   eta: number | null;
@@ -44,11 +50,40 @@ export function activePicks(picked: ReadonlySet<string>, destinations: Destinati
   return destinations.filter((d) => picked.has(d.key));
 }
 
-/** First departure from the stop for each trip. */
-function etaByJourney(calls: Call[], keep: (c: Call) => boolean): Map<string, number> {
+/** Departures for the picked destinations, soonest first, each trip once. */
+export function pickedDepartures(soon: Call[], picks: Destination[]): Call[] {
+  const keys = new Set(picks.map((p) => p.key));
+  return firstPerJourney(soon.filter((c) => keys.has(destinationKey(c))));
+}
+
+function firstPerJourney(calls: Call[]): Call[] {
+  const first = new Map<string, Call>();
+  for (const c of calls) {
+    const prev = first.get(c.journeyId);
+    if (!prev || c.expected < prev.expected) first.set(c.journeyId, c);
+  }
+  return [...first.values()].sort((a, b) => a.expected - b.expected);
+}
+
+/**
+ * Departures that reach one of the favorite's stops later on the same trip: no change of bus,
+ * and the right direction (a line passing both stops the other way arrives before it leaves).
+ */
+export function directTrips(soon: Call[], arrivals: Arrival[]): Trip[] {
+  const byJourney = new Map<string, Arrival[]>();
+  for (const a of arrivals) byJourney.set(a.journeyId, [...(byJourney.get(a.journeyId) ?? []), a]);
+  const trips: Trip[] = [];
+  for (const call of firstPerJourney(soon)) {
+    const later = byJourney.get(call.journeyId)?.filter((a) => a.expected > call.expected);
+    if (later?.length) trips.push({ call, arrival: later.reduce((a, b) => (b.expected < a.expected ? b : a)) });
+  }
+  return trips;
+}
+
+/** When each trip leaves your stop. */
+export function etaByJourney(calls: Call[]): Map<string, number> {
   const eta = new Map<string, number>();
   for (const c of calls) {
-    if (!keep(c)) continue;
     const prev = eta.get(c.journeyId);
     if (prev === undefined || c.expected < prev) eta.set(c.journeyId, c.expected);
   }
@@ -56,18 +91,17 @@ function etaByJourney(calls: Call[], keep: (c: Call) => boolean): Map<string, nu
 }
 
 /**
- * The buses to draw. With no active picks, every bus in service. With picks, only buses already
- * running a trip that will still leave your stop for a picked destination: trips that haven't
- * started have no bus yet, and buses that have passed the stop drop out of the departures.
+ * The buses to draw. With no wanted departures (null), every bus in service. Otherwise only buses
+ * already running one of those trips: trips that haven't started have no bus yet, and buses that
+ * have passed your stop drop out of the departures.
  */
-export function busesToShow(vehicles: Vehicle[], soon: Call[], picks: Destination[]): Bus[] {
+export function busesToShow(vehicles: Vehicle[], soon: Call[], wanted: Call[] | null): Bus[] {
   const inService = vehicles.filter((v) => v.publicCode && v.journeyId);
-  const anyEta = etaByJourney(soon, () => true);
-  if (!picks.length) {
+  if (!wanted) {
+    const anyEta = etaByJourney(soon);
     return inService.map((vehicle) => ({ vehicle, mine: false, eta: anyEta.get(vehicle.journeyId!) ?? null }));
   }
-  const keys = new Set(picks.map((p) => p.key));
-  const mineEta = etaByJourney(soon, (c) => keys.has(destinationKey(c)));
+  const mineEta = etaByJourney(wanted);
   const buses: Bus[] = [];
   for (const vehicle of inService) {
     const eta = mineEta.get(vehicle.journeyId!);
@@ -78,3 +112,18 @@ export function busesToShow(vehicles: Vehicle[], soon: Call[], picks: Destinatio
 
 /** Whole minutes until `ms`, never negative. */
 export const minutesUntil = (ms: number, nowMs: number) => Math.max(0, Math.round((ms - nowMs) / 60_000));
+
+/** Whole minutes behind the timetable; negative when early. */
+export const delayMinutes = (aimed: number, expected: number) => Math.round((expected - aimed) / 60_000);
+
+/** A stop counts as passed once the bus has actually left it, or its time is over half a minute gone. */
+export const isPassed = (s: JourneyStop, nowMs: number) => s.actual !== null || s.expected < nowMs - 30_000;
+
+/** Index of the stop the bus is heading for; stops.length when the trip is over. */
+export function nextStopIndex(stops: JourneyStop[], nowMs: number): number {
+  let next = 0;
+  stops.forEach((s, i) => {
+    if (isPassed(s, nowMs)) next = i + 1;
+  });
+  return next;
+}

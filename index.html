@@ -111,16 +111,52 @@
       </section>
 
       <section id="bus-sheet" class="sheet bus-sheet" aria-labelledby="bus-title" hidden>
-        <div class="bus-head">
-          <h2 id="bus-title"></h2>
-          <label class="bus-stop">
-            <span id="bus-from"></span>
-            <select id="bus-stop"></select>
-          </label>
+        <div id="bus-main" class="bus-view">
+          <div class="bus-head">
+            <h2 id="bus-title"></h2>
+            <label class="bus-stop">
+              <span id="bus-from"></span>
+              <select id="bus-stop"></select>
+            </label>
+          </div>
+          <div class="bus-body">
+            <div id="bus-favs" class="fav-chips"></div>
+            <div id="fav-form" class="fav-form" hidden>
+              <input id="fav-search" type="search" autocomplete="off" enterkeyhint="search" />
+              <ul id="fav-results" class="place-results"></ul>
+              <div class="fav-form-foot">
+                <p id="fav-note" class="fav-note"></p>
+                <button id="fav-cancel" type="button" class="link"></button>
+              </div>
+            </div>
+            <p id="fav-summary" class="fav-summary" hidden>
+              <span id="fav-summary-text"></span>
+              <button id="fav-remove" type="button" class="link"></button>
+            </p>
+            <section id="my-buses" class="my-buses" hidden>
+              <h3 id="my-buses-title"></h3>
+              <ul id="my-bus-list" class="my-bus-list"></ul>
+            </section>
+            <section id="bus-picks">
+              <h3 id="bus-where" class="bus-where"></h3>
+              <p id="bus-hint" class="bus-hint"></p>
+              <ul id="bus-dests" class="bus-dests"></ul>
+            </section>
+          </div>
         </div>
-        <h3 id="bus-where" class="bus-where"></h3>
-        <p id="bus-hint" class="bus-hint"></p>
-        <ul id="bus-dests" class="bus-dests"></ul>
+        <div id="trip" class="bus-view" hidden>
+          <div class="trip-head">
+            <button id="trip-back" class="trip-back" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+            </button>
+            <span id="trip-line" class="line-badge"></span>
+            <div class="trip-title">
+              <strong id="trip-dest"></strong>
+              <span id="trip-summary" class="trip-summary"></span>
+            </div>
+          </div>
+          <ol id="trip-stops" class="trip-stops bus-body"></ol>
+        </div>
         <footer class="meta">
           <span id="bus-status" role="status"></span>
           <a id="bus-credit" class="credit" href="https://entur.no/" target="_blank" rel="noopener"></a>

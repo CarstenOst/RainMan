@@ -765,13 +765,382 @@ svg {
   display: none;
 }
 
-.bus-dests {
+.bus-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.bus-view[hidden] {
+  display: none;
+}
+
+/* the panel keeps its header and footer; everything between scrolls */
+.bus-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  margin: 0 -16px;
+  padding: 0 16px;
+}
+
+.bus-dests,
+.my-bus-list,
+.trip-stops {
   list-style: none;
   margin: 0 -6px;
   padding: 0;
+}
+
+.fav-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.fav-chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  padding: 4px 12px 4px 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.fav-chip:not(.add)::before {
+  content: '★ ';
+  color: var(--wait);
+}
+
+.fav-chip[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.fav-chip[aria-pressed='true']::before {
+  color: inherit;
+}
+
+.fav-chip.add {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.fav-form {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.fav-form[hidden],
+.fav-summary[hidden],
+.my-buses[hidden],
+#bus-picks[hidden] {
+  display: none;
+}
+
+.fav-form input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.fav-form input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.fav-form-foot {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.fav-note {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.fav-note.problem {
+  color: var(--wait);
+}
+
+.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fav-summary {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.my-buses h3 {
+  margin: 12px 0 4px;
+  font-size: 14px;
+}
+
+.my-bus-list .empty {
+  padding: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.my-bus {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  padding: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.my-bus:hover {
+  background: var(--past);
+}
+
+.my-bus-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.my-bus-dest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-bus-sub {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-bus-eta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dry);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dry) 25%, transparent);
+}
+
+.delay {
+  font-weight: 700;
+}
+
+.delay.behind {
+  color: var(--wait);
+}
+
+.delay.late {
+  color: #dc2626;
+}
+
+.delay.early {
+  color: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .delay.late {
+    color: #f87171;
+  }
+}
+
+/* --- a trip --- */
+
+.trip-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.trip-back {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.trip-back svg {
+  width: 18px;
+  height: 18px;
+}
+
+.trip-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.trip-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trip-summary {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.trip-summary[data-live='true']::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--dry);
+  vertical-align: 1px;
+}
+
+.trip-stops {
+  margin-top: 8px;
+}
+
+.trip-stops button {
+  position: relative;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 74px 14px 1fr;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 5px 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trip-stops button:hover {
+  background: var(--past);
+}
+
+.stop-time {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the line through the stops */
+.stop-dot {
+  position: relative;
+  justify-self: center;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--card);
+}
+
+.stop-dot::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -20px;
+  bottom: -20px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  z-index: -1;
+}
+
+.trip-stops li:first-child .stop-dot::before {
+  top: 50%;
+}
+
+.trip-stops li:last-child .stop-dot::before {
+  bottom: 50%;
+}
+
+.trip-stops button {
+  isolation: isolate;
+}
+
+.trip-stops .passed {
+  color: var(--muted);
+}
+
+.trip-stops .passed .stop-dot {
+  border-color: var(--line);
+  background: var(--line);
+}
+
+.trip-stops .passed .stop-dot::before {
+  background: var(--line);
+}
+
+/* where the bus is heading */
+.trip-stops .next .stop-dot {
+  width: 14px;
+  height: 14px;
+  border-width: 3px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.trip-stops .from .stop-name,
+.trip-stops .dest .stop-name {
+  font-weight: 700;
+}
+
+.trip-stops .cancelled .stop-name {
+  text-decoration: line-through;
+}
+
+.trip-stops .tag {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.marker-dest {
+  width: 28px;
+  height: 34px;
+  background: no-repeat center / contain
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 34'%3E%3Cpath d='M14 33s11-10.4 11-19A11 11 0 0 0 3 14c0 8.6 11 19 11 19z' fill='%23d97706' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M14 7.5l1.9 3.9 4.3.6-3.1 3 .7 4.3-3.8-2-3.8 2 .7-4.3-3.1-3 4.3-.6z' fill='%23fff'/%3E%3C/svg%3E");
 }
 
 .dest {

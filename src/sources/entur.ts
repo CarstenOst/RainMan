@@ -28,9 +28,42 @@ export interface Call {
   destination: string;
   /** Platform letter at the stop, '' when there is none. */
   quay: string;
+  /** Timetabled departure, ms since epoch. */
+  aimed: number;
   /** Expected departure, ms since epoch. */
   expected: number;
   realtime: boolean;
+}
+
+/** A trip reaching a stop you want to go to. */
+export interface Arrival {
+  journeyId: string;
+  stopId: string;
+  aimed: number;
+  expected: number;
+}
+
+/** A stop on a trip. Times are departures, except at the last stop where they are arrivals. */
+export interface JourneyStop {
+  stopId: string;
+  name: string;
+  lng: number;
+  lat: number;
+  aimed: number;
+  expected: number;
+  /** When the bus actually left (or reached the last stop); null until it has. */
+  actual: number | null;
+  cancelled: boolean;
+}
+
+export interface Journey {
+  id: string;
+  lineId: string;
+  publicCode: string;
+  destination: string;
+  /** The road the bus drives, [lng, lat]; empty when Entur has no shape for it. */
+  shape: [number, number][];
+  stops: JourneyStop[];
 }
 
 export interface Departures {
@@ -58,6 +91,8 @@ export interface Vehicle {
 }
 
 export interface Place {
+  /** Stop id for stops ("NSR:StopPlace:…"). */
+  id: string;
   label: string;
   kind: 'stop' | 'place';
   lng: number;
@@ -82,8 +117,8 @@ async function graphql<T>(url: string, query: string, variables: Record<string, 
 
 // --- stops and departures ----------------------------------------------------------------------
 
-const NEAREST = `query($lat: Float!, $lng: Float!) {
-  nearest(latitude: $lat, longitude: $lng, maximumDistance: 1000, maximumResults: 8,
+const NEAREST = `query($lat: Float!, $lng: Float!, $max: Float!) {
+  nearest(latitude: $lat, longitude: $lng, maximumDistance: $max, maximumResults: 8,
           filterByPlaceTypes: [stopPlace], filterByModes: [bus, coach]) {
     edges { node { distance place { ... on StopPlace { id name latitude longitude } } } }
   }
@@ -93,12 +128,12 @@ interface NearestJson {
   nearest: { edges: { node: { distance: number; place: { id?: string; name?: string; latitude?: number; longitude?: number } } }[] };
 }
 
-/** Bus stops within 1 km, nearest first. */
-export async function fetchNearbyStops(p: LngLat, signal?: AbortSignal): Promise<Stop[]> {
+/** Bus stops within `maxMetres`, nearest first. */
+export async function fetchNearbyStops(p: LngLat, maxMetres = 1000, signal?: AbortSignal): Promise<Stop[]> {
   // 4 decimals ≈ 10 m: the nearest stop can be 50 m away in a city
   const lat = Number(p.lat.toFixed(4));
   const lng = Number(p.lng.toFixed(4));
-  const data = await graphql<NearestJson>(JOURNEY_PLANNER, NEAREST, { lat, lng }, signal);
+  const data = await graphql<NearestJson>(JOURNEY_PLANNER, NEAREST, { lat, lng, max: maxMetres }, signal);
   const stops: Stop[] = [];
   for (const { node } of data.nearest.edges) {
     const { id, name, latitude, longitude } = node.place;
@@ -117,13 +152,14 @@ const DEPARTURES = `query($id: String!) {
   }
 }
 fragment call on EstimatedCall {
-  expectedDepartureTime realtime
+  aimedDepartureTime expectedDepartureTime realtime
   destinationDisplay { frontText }
   quay { publicCode }
   serviceJourney { id line { id publicCode } }
 }`;
 
 interface CallJson {
+  aimedDepartureTime: string;
   expectedDepartureTime: string;
   realtime: boolean;
   destinationDisplay: { frontText: string | null } | null;
@@ -137,6 +173,7 @@ const toCall = (c: CallJson): Call => ({
   publicCode: c.serviceJourney.line.publicCode ?? '',
   destination: c.destinationDisplay?.frontText ?? '',
   quay: c.quay?.publicCode ?? '',
+  aimed: Date.parse(c.aimedDepartureTime),
   expected: Date.parse(c.expectedDepartureTime),
   realtime: c.realtime,
 });
@@ -150,6 +187,123 @@ export async function fetchDepartures(stopId: string, signal?: AbortSignal): Pro
     destinations: data.stopPlace?.destinations.map(toCall) ?? [],
     soon: data.stopPlace?.soon.map(toCall) ?? [],
   };
+}
+
+interface ArrivalJson {
+  aimedArrivalTime: string;
+  expectedArrivalTime: string;
+  serviceJourney: { id: string };
+}
+
+/** Every trip reaching these stops in the next 4 h, terminating ones included. */
+export async function fetchArrivals(stopIds: string[], signal?: AbortSignal): Promise<Arrival[]> {
+  if (!stopIds.length) return [];
+  const params = stopIds.map((_, i) => `$s${i}: String!`).join(', ');
+  const fields = stopIds
+    .map((_, i) => `s${i}: stopPlace(id: $s${i}) { id estimatedCalls(timeRange: 14400, numberOfDepartures: 400, arrivalDeparture: both) {
+      aimedArrivalTime expectedArrivalTime serviceJourney { id } } }`)
+    .join(' ');
+  const variables = Object.fromEntries(stopIds.map((id, i) => [`s${i}`, id]));
+  const data = await graphql<Record<string, { id: string; estimatedCalls: ArrivalJson[] } | null>>(
+    JOURNEY_PLANNER, `query(${params}) { ${fields} }`, variables, signal,
+  );
+  return Object.values(data).flatMap((stop) =>
+    stop?.estimatedCalls.map((c) => ({
+      journeyId: c.serviceJourney.id,
+      stopId: stop.id,
+      aimed: Date.parse(c.aimedArrivalTime),
+      expected: Date.parse(c.expectedArrivalTime),
+    })) ?? [],
+  );
+}
+
+const JOURNEY = `query($id: String!) {
+  serviceJourney(id: $id) {
+    id line { id publicCode }
+    pointsOnLink { points }
+    estimatedCalls {
+      aimedArrivalTime expectedArrivalTime actualArrivalTime
+      aimedDepartureTime expectedDepartureTime actualDepartureTime
+      cancellation
+      destinationDisplay { frontText }
+      quay { name latitude longitude stopPlace { id } }
+    }
+  }
+}`;
+
+interface JourneyJson {
+  serviceJourney: {
+    id: string;
+    line: { id: string; publicCode: string | null };
+    pointsOnLink: { points: string | null } | null;
+    estimatedCalls: {
+      aimedArrivalTime: string;
+      expectedArrivalTime: string;
+      actualArrivalTime: string | null;
+      aimedDepartureTime: string;
+      expectedDepartureTime: string;
+      actualDepartureTime: string | null;
+      cancellation: boolean;
+      destinationDisplay: { frontText: string | null } | null;
+      quay: { name: string; latitude: number; longitude: number; stopPlace: { id: string } | null } | null;
+    }[];
+  } | null;
+}
+
+/** A trip's stops with timetabled, expected and actual times, and the road it drives. */
+export async function fetchJourney(id: string, signal?: AbortSignal): Promise<Journey | null> {
+  const sj = (await graphql<JourneyJson>(JOURNEY_PLANNER, JOURNEY, { id }, signal)).serviceJourney;
+  if (!sj) return null;
+  const calls = sj.estimatedCalls;
+  const stops: JourneyStop[] = [];
+  calls.forEach((c, i) => {
+    if (!c.quay) return;
+    const last = i === calls.length - 1;
+    const actual = last ? c.actualArrivalTime : (c.actualDepartureTime ?? null);
+    stops.push({
+      stopId: c.quay.stopPlace?.id ?? '',
+      name: c.quay.name,
+      lng: c.quay.longitude,
+      lat: c.quay.latitude,
+      aimed: Date.parse(last ? c.aimedArrivalTime : c.aimedDepartureTime),
+      expected: Date.parse(last ? c.expectedArrivalTime : c.expectedDepartureTime),
+      actual: actual ? Date.parse(actual) : null,
+      cancelled: c.cancellation,
+    });
+  });
+  return {
+    id: sj.id,
+    lineId: sj.line.id,
+    publicCode: sj.line.publicCode ?? '',
+    destination: calls[0]?.destinationDisplay?.frontText ?? '',
+    shape: sj.pointsOnLink?.points ? decodePolyline(sj.pointsOnLink.points) : [],
+    stops,
+  };
+}
+
+/** Google's encoded polyline format (precision 5), as [lng, lat] pairs. */
+export function decodePolyline(encoded: string): [number, number][] {
+  const points: [number, number][] = [];
+  let i = 0;
+  let lat = 0;
+  let lng = 0;
+  const next = () => {
+    let shift = 0;
+    let result = 0;
+    let byte: number;
+    do {
+      byte = encoded.charCodeAt(i++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20 && i < encoded.length);
+    return result & 1 ? ~(result >> 1) : result >> 1;
+  };
+  while (i < encoded.length) {
+    lat += next();
+    lng += next();
+    points.push([lng / 1e5, lat / 1e5]);
+  }
+  return points;
 }
 
 // --- live vehicles -----------------------------------------------------------------------------
@@ -195,34 +349,54 @@ function toVehicles(lists: VehicleJson[][]): Vehicle[] {
 // Buses whose last report is older than this are parked or have lost their tracker
 const MAX_AGE = 'PT5M';
 
-/** Every bus inside the box. */
-export async function fetchVehiclesIn(bounds: Bounds, signal?: AbortSignal): Promise<Vehicle[]> {
-  const [minLon, minLat, maxLon, maxLat] = bounds;
-  const query = `query($box: BoundingBox!) { vehicles(boundingBox: $box, mode: BUS, maxDataAge: "${MAX_AGE}") { ...v } } ${VEHICLE_FIELDS}`;
-  const data = await graphql<{ vehicles: VehicleJson[] }>(VEHICLES, query, { box: { minLat, minLon, maxLat, maxLon } }, signal);
-  return toVehicles([data.vehicles]);
+export interface VehicleFilter {
+  /** Every bus inside the box. */
+  bounds?: Bounds;
+  /** Every bus on these lines, wherever it is. */
+  lineIds?: string[];
+  /** The buses running these trips. */
+  journeyIds?: string[];
 }
 
-/** Every bus on these lines, wherever it is. */
-export async function fetchVehiclesOnLines(lineIds: string[], signal?: AbortSignal): Promise<Vehicle[]> {
-  if (!lineIds.length) return [];
-  // one aliased field per line: the API filters by a single lineRef
-  const params = lineIds.map((_, i) => `$l${i}: String`).join(', ');
-  const fields = lineIds.map((_, i) => `l${i}: vehicles(lineRef: $l${i}, maxDataAge: "${MAX_AGE}") { ...v }`).join(' ');
-  const variables = Object.fromEntries(lineIds.map((id, i) => [`l${i}`, id]));
-  const data = await graphql<Record<string, VehicleJson[]>>(VEHICLES, `query(${params}) { ${fields} } ${VEHICLE_FIELDS}`, variables, signal);
+/** Buses matching any of the filters, in one request. */
+export async function fetchVehicles(filter: VehicleFilter, signal?: AbortSignal): Promise<Vehicle[]> {
+  const params: string[] = [];
+  const fields: string[] = [];
+  const variables: Record<string, unknown> = {};
+  if (filter.bounds) {
+    const [minLon, minLat, maxLon, maxLat] = filter.bounds;
+    params.push('$box: BoundingBox!');
+    fields.push(`box: vehicles(boundingBox: $box, mode: BUS, maxDataAge: "${MAX_AGE}") { ...v }`);
+    variables.box = { minLat, minLon, maxLat, maxLon };
+  }
+  // one aliased field per line or trip: the API filters by a single one at a time
+  filter.lineIds?.forEach((id, i) => {
+    params.push(`$l${i}: String`);
+    fields.push(`l${i}: vehicles(lineRef: $l${i}, maxDataAge: "${MAX_AGE}") { ...v }`);
+    variables[`l${i}`] = id;
+  });
+  filter.journeyIds?.forEach((id, i) => {
+    params.push(`$j${i}: String`);
+    fields.push(`j${i}: vehicles(serviceJourneyId: $j${i}, maxDataAge: "${MAX_AGE}") { ...v }`);
+    variables[`j${i}`] = id;
+  });
+  if (!fields.length) return [];
+  const data = await graphql<Record<string, VehicleJson[]>>(VEHICLES, `query(${params.join(', ')}) { ${fields.join(' ')} } ${VEHICLE_FIELDS}`, variables, signal);
   return toVehicles(Object.values(data));
 }
 
 // --- place search ------------------------------------------------------------------------------
 
 interface GeocoderJson {
-  features: { geometry: { coordinates: [number, number] }; properties: { label?: string; name?: string; layer?: string } }[];
+  features: { geometry: { coordinates: [number, number] }; properties: { id?: string; label?: string; name?: string; layer?: string } }[];
 }
 
-/** Addresses, places and stops in Norway, the ones near `focus` first. */
-export async function searchPlaces(text: string, focus: LngLat | null, language: string, signal?: AbortSignal): Promise<Place[]> {
+/** Addresses, places and stops in Norway (or only stops), the ones near `focus` first. */
+export async function searchPlaces(
+  text: string, focus: LngLat | null, language: string, signal?: AbortSignal, stopsOnly = false,
+): Promise<Place[]> {
   const params = new URLSearchParams({ text, size: '6', lang: language });
+  if (stopsOnly) params.set('layers', 'venue');
   if (focus) {
     // ~1 km is enough to rank nearby matches first
     params.set('focus.point.lat', focus.lat.toFixed(2));
@@ -232,6 +406,7 @@ export async function searchPlaces(text: string, focus: LngLat | null, language:
   if (!res.ok) throw new Error(`Entur geocoder: HTTP ${res.status}`);
   const json = (await res.json()) as GeocoderJson;
   return json.features.map((f) => ({
+    id: f.properties.id ?? '',
     label: f.properties.label ?? f.properties.name ?? '',
     kind: f.properties.layer === 'venue' ? 'stop' : 'place',
     lng: f.geometry.coordinates[0],
